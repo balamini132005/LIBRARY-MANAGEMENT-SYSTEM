@@ -1,0 +1,62 @@
+import fitz  # PyMuPDF for PDF extraction
+import docx2txt  # Extract text from DOCX
+import spacy  # NLP
+import re  # Regex for email & phone
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
+import streamlit as st  # Web app
+
+# Load spaCy NLP model
+nlp = spacy.load("en_core_web_sm")
+
+# Predefined skill database
+SKILLS_DB = ["Python", "Machine Learning", "NLP", "TensorFlow", "Data Science", "SQL"]
+
+# Extract text from resumes
+def extract_text(file):
+    if file.name.endswith(".pdf"):
+        doc = fitz.open(stream=file.read(), filetype="pdf")
+        return "\n".join([page.get_text() for page in doc])
+    elif file.name.endswith(".docx"):
+        return docx2txt.process(file)
+    return ""
+
+# Extract key details
+def extract_entities(text):
+    doc = nlp(text)
+    name = next((ent.text for ent in doc.ents if ent.label_ == "PERSON"), "Not Found")
+    email = re.findall(r"[a-zA-Z0-9+_.-]+@[a-zA-Z0-9.-]+", text)
+    phone = re.findall(r"\+?\d{10,13}", text)
+    return {"Name": name, "Email": email[0] if email else "Not Found", "Phone": phone[0] if phone else "Not Found"}
+
+# Extract skills
+def extract_skills(text):
+    words = text.split()
+    return [word for word in words if word in SKILLS_DB]
+
+# Rank candidates using TF-IDF & Cosine Similarity
+def rank_candidates(resumes, job_description):
+    documents = [job_description] + resumes
+    vectorizer = TfidfVectorizer()
+    tfidf_matrix = vectorizer.fit_transform(documents)
+    similarity_scores = cosine_similarity(tfidf_matrix[0:1], tfidf_matrix[1:])
+    return similarity_scores[0]
+
+# Streamlit Web App
+st.title("AI Resume Screener")
+job_desc = st.text_area("Enter Job Description")
+uploaded_files = st.file_uploader("Upload Resumes", type=["pdf", "docx"], accept_multiple_files=True)
+
+if uploaded_files and job_desc:
+    resumes_text = [extract_text(file) for file in uploaded_files]
+    extracted_info = [extract_entities(text) for text in resumes_text]
+    skills_list = [extract_skills(text) for text in resumes_text]
+    scores = rank_candidates(resumes_text, job_desc)
+    
+    for i, file in enumerate(uploaded_files):
+        st.subheader(f"Candidate {i+1}: {extracted_info[i]['Name']}")
+        st.write(f"Email: {extracted_info[i]['Email']}")
+        st.write(f"Phone: {extracted_info[i]['Phone']}")
+        st.write(f"Skills: {skills_list[i]}")
+        st.write(f"Match Score: {scores[i]:.2f}")
+        st.write("---")
